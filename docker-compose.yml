@@ -1,0 +1,83 @@
+services:
+  superset-db:
+    image: postgres:15
+    container_name: superset_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: superset
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: superset
+    volumes:
+      - superset_db:/var/lib/postgresql/data
+    networks:
+      - superset-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U superset -d superset"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7
+    container_name: superset_cache
+    restart: unless-stopped
+    volumes:
+      - redis:/data
+    networks:
+      - superset-network
+
+  superset:
+    image: apache/superset:latest
+    container_name: superset_app
+    restart: unless-stopped
+    depends_on:
+      - redis
+      - superset-db
+    environment:
+      - SUPERSET_SECRET_KEY=${SUPERSET_SECRET_KEY:-your-secret-key-here}
+      - SUPERSET_CONFIG_PATH=/app/pythonpath/superset_config.py
+      # Superset Metadata Database Configuration
+      - SUPERSET_DATABASE_DB=superset
+      - SUPERSET_DATABASE_HOST=superset-db
+      - SUPERSET_DATABASE_PASSWORD=superset
+      - SUPERSET_DATABASE_USER=superset
+      - SUPERSET_DATABASE_PORT=5432
+      # Data Source Database Configuration (PREDUN PostgreSQL)
+      - DATA_DATABASE_DB=${POSTGRES_DB:-postgres}
+      - DATA_DATABASE_HOST=${POSTGRES_HOST:-host.docker.internal}
+      - DATA_DATABASE_PASSWORD=${POSTGRES_PASSWORD:-siu}
+      - DATA_DATABASE_USER=${POSTGRES_USER:-siu}
+      - DATA_DATABASE_PORT=${POSTGRES_PORT:-5432}
+      # Redis Configuration
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      # Admin User
+      - SUPERSET_ADMIN_USERNAME=${SUPERSET_ADMIN_USERNAME:-admin}
+      - SUPERSET_ADMIN_PASSWORD=${SUPERSET_ADMIN_PASSWORD:-admin}
+      - SUPERSET_ADMIN_EMAIL=${SUPERSET_ADMIN_EMAIL:-admin@superset.com}
+      - SUPERSET_ADMIN_FIRSTNAME=${SUPERSET_ADMIN_FIRSTNAME:-Admin}
+      - SUPERSET_ADMIN_LASTNAME=${SUPERSET_ADMIN_LASTNAME:-User}
+    ports:
+      - "8088:8088"
+    volumes:
+      - ./superset_config:/app/pythonpath
+      - superset_home:/app/superset_home
+    networks:
+      - superset-network
+    command: >
+      bash -c "
+        pip install psycopg2-binary redis &&
+        superset fab create-admin --username $${SUPERSET_ADMIN_USERNAME} --firstname $${SUPERSET_ADMIN_FIRSTNAME} --lastname $${SUPERSET_ADMIN_LASTNAME} --email $${SUPERSET_ADMIN_EMAIL} --password $${SUPERSET_ADMIN_PASSWORD} || true &&
+        superset db upgrade &&
+        superset init &&
+        superset run -h 0.0.0.0 -p 8088 --with-threads --reload --debugger
+      "
+
+volumes:
+  superset_home:
+  redis:
+  superset_db:
+
+networks:
+  superset-network:
+    driver: bridge
